@@ -50,6 +50,7 @@ const STUDIO_APPS = [
   { id: "slides", name: "Doc" },
   { id: "sketchbook", name: "Sketchbook" },
   { id: "animate", name: "Animate" },
+  { id: "3d", name: "3D" },   // 0.6.0: workflows that save a 3D model (Save 3D Model) show in 3D only
 ];
 
 async function call(path, init = {}) {

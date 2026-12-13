@@ -52,7 +52,7 @@ from .privacy import default_machine_name
 from .runner import RunError, Runner
 from .store import StoreError, WorkflowStore
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 log = logging.getLogger("weekend_studio")
 

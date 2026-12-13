@@ -13,6 +13,7 @@ a job plus three callables — fetch an input's bytes, put an output's bytes, em
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -124,6 +125,44 @@ def _strip_jpeg(data: bytes) -> bytes:
             out.append(seg)
         i += 2 + length
     return b"".join(out)
+
+
+GLB_MIME = "model/gltf-binary"
+
+
+def is_glb(data: bytes) -> bool:
+    """A binary glTF, by its header: magic 'glTF', version 2, and a JSON chunk first."""
+    return len(data) >= 20 and data[:4] == b"glTF" and struct.unpack("<I", data[4:8])[0] == 2 and data[16:20] == b"JSON"
+
+
+def strip_glb_metadata(data: bytes) -> bytes:
+    """The model without the workflow ComfyUI writes into it (0.6.0). Save 3D Model puts the whole prompt and
+    workflow into the glTF's `asset.extras`, as Save Image does into a PNG; these bytes leave the computer and the
+    workflow is the person's own, so it's cut out. Only the JSON chunk is rewritten: the binary chunk (the mesh,
+    its textures) is copied as it is. Bytes that don't parse are returned as they are."""
+    try:
+        (total,) = struct.unpack("<I", data[8:12])
+        (json_len,) = struct.unpack("<I", data[12:16])
+        doc = json.loads(data[20:20 + json_len].decode("utf-8"))
+        if not isinstance(doc, dict):
+            return data
+        asset = doc.get("asset")
+        changed = False
+        if isinstance(asset, dict) and "extras" in asset:
+            del asset["extras"]
+            changed = True
+        if "extras" in doc:
+            del doc["extras"]
+            changed = True
+        if not changed:
+            return data
+        body = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+        body += b" " * ((4 - len(body) % 4) % 4)   # chunks are 4-byte aligned; JSON pads with spaces
+        rest = data[20 + json_len:min(total, len(data))]
+        out = struct.pack("<I", len(body)) + b"JSON" + body + rest
+        return b"glTF" + struct.pack("<II", 2, 12 + len(out)) + out
+    except (IndexError, ValueError, struct.error, UnicodeDecodeError):
+        return data
 
 
 def mime_for(filename: str) -> str:
@@ -249,17 +288,30 @@ class Runner:
         if not finished or prompt_id is None:
             raise RunError("comfy", "lost touch with ComfyUI before the run finished")
 
-        # 5. Outputs, in the description's order.
+        # 5. Outputs, in the description's order. A picture saver reports `images`, a 3D saver `3d` (0.6.0).
         history = await self.client.outputs(prompt_id)
         count = 0
+        not_glb = False
         for out in desc["outputs"]:
-            for image in (history.get(out["node"]) or {}).get("images") or []:
-                data = await self.client.view(image)
+            model = out.get("kind") == "model"
+            for saved in (history.get(out["node"]) or {}).get("3d" if model else "images") or []:
+                if not isinstance(saved, dict):
+                    continue
+                data = await self.client.view(saved)
                 if not data or len(data) > MAX_OUTPUT_BYTES:
                     continue
-                await put_output(count, strip_metadata(data), mime_for(image.get("filename", "")))
+                if model:
+                    # GLB only, by its bytes: an OBJ or FBX a 3D saver wrote is left here, and said so below.
+                    if not is_glb(data):
+                        not_glb = True
+                        continue
+                    await put_output(count, strip_glb_metadata(data), GLB_MIME)
+                else:
+                    await put_output(count, strip_metadata(data), mime_for(saved.get("filename", "")))
                 count += 1
         if not count:
+            if not_glb:
+                raise RunError("no-output", "the workflow saved a 3D file that isn't a GLB: save it as .glb")
             raise RunError("no-output", "the workflow finished without an image")
         await emit({"type": "done", "outputs": count})
         return {"outputs": count, "promptId": prompt_id}

@@ -77,6 +77,12 @@ LABELS = {
     "scheduler": "Scheduler", "denoise": "Denoise", "guidance": "Guidance", "width": "Width", "height": "Height",
 }
 SAVE_NODES = ("SaveImage", "PreviewImage")
+# 3D MODELS (0.6.0, 2026-12-12: 3D's genAi): ComfyUI's own 3D savers, and the input each must have wired. A
+# workflow with one of these sends back a GLB (kind "model") instead of a picture: TRELLIS.2, Hunyuan3D and the
+# others end in Save 3D Model. Save first, Preview 3D (Advanced) only when nothing saves, as with pictures.
+MODEL_NODES = {"SaveGLB": "mesh", "Save3DAdvanced": "model_3d", "Preview3DAdvanced": "model_3d"}
+MODEL_SAVE_ORDER = (("SaveGLB", "Save3DAdvanced"), ("Preview3DAdvanced",))
+OUTPUT_KINDS = ("image", "model")
 CONDITIONING_SOURCES = (("positive", "positive"), ("negative", "negative"), ("conditioning", "positive"))
 
 
@@ -453,18 +459,22 @@ def marked_inputs(graph, object_info, marks):
 
 
 def connected_output(node) -> bool:
-    """An image output node with its picture actually wired in."""
-    return is_link((node.get("inputs") or {}).get("images"))
+    """An output node with what it saves actually wired in: a picture's `images`, a 3D saver's mesh or model."""
+    wire = MODEL_NODES.get(node.get("class_type"), "images")
+    return is_link((node.get("inputs") or {}).get(wire))
 
 
 def outputs_of(graph):
-    """Where the result comes from: Weekend Output, else Save Image, else Preview Image — only the
-    CONNECTED ones (an unwired one is left out of runs; output_problems says so at publish)."""
-    for classes in ((OUTPUT,), SAVE_NODES[:1], SAVE_NODES[1:]):
+    """Where the result comes from: Weekend Output, else a 3D model (Save 3D Model / Save 3D, else Preview 3D),
+    else Save Image, else Preview Image — only the CONNECTED ones (an unwired one is left out of runs;
+    output_problems says so at publish). A model wins over a picture: a picture-to-3D workflow often saves or
+    previews its picture on the way, and the model is what it's for."""
+    tiers = [((OUTPUT,), "image")] + [(c, "model") for c in MODEL_SAVE_ORDER] + [(SAVE_NODES[:1], "image"), (SAVE_NODES[1:], "image")]
+    for classes, kind in tiers:
         found = [nid for nid in sorted(graph, key=node_order)
                  if graph[nid].get("class_type") in classes and connected_output(graph[nid])]
         if found:
-            return [{"node": nid, "kind": "image"} for nid in found[: LIMITS["outputs"]]]
+            return [{"node": nid, "kind": kind} for nid in found[: LIMITS["outputs"]]]
     return []
 
 
@@ -474,12 +484,14 @@ def output_problems(graph) -> list:
     problems = []
     for nid in sorted(graph, key=node_order):
         node = graph[nid]
-        if node.get("class_type") in (OUTPUT,) + SAVE_NODES and not connected_output(node):
+        if node.get("class_type") in (OUTPUT,) + SAVE_NODES + tuple(MODEL_NODES) and not connected_output(node):
             title = ((node.get("_meta") or {}).get("title") or node.get("class_type")).strip()
-            problems.append(f"{title} isn't connected: connect its images input to the picture you want back. "
-                            "Until then it's left out of runs.")
+            what = ("its input to the 3D model you want back" if node.get("class_type") in MODEL_NODES
+                    else "its images input to the picture you want back")
+            problems.append(f"{title} isn't connected: connect {what}. Until then it's left out of runs.")
     if not outputs_of(graph):
-        problems.append("Nothing comes back yet: add a Weekend Output (or Save Image) node and connect your final image to it.")
+        problems.append("Nothing comes back yet: add a Weekend Output (or Save Image) node and connect your final image to it, "
+                        "or a Save 3D Model node for a 3D model.")
     return problems
 
 
@@ -651,7 +663,7 @@ def validate_description(d) -> dict:
         if len(outputs) > LIMITS["outputs"]:
             err("outputs", f"more than {LIMITS['outputs']}")
         for i, o in enumerate(outputs):
-            if not isinstance(o, dict) or not isinstance(o.get("node"), str) or not NODE_RE.match(o["node"]) or o.get("kind") != "image":
+            if not isinstance(o, dict) or not isinstance(o.get("node"), str) or not NODE_RE.match(o["node"]) or o.get("kind") not in OUTPUT_KINDS:
                 err(f"outputs[{i}]", "bad output")
     return {"ok": not errors, "errors": errors}
 

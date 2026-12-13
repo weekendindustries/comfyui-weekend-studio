@@ -29,6 +29,12 @@ These nodes connect a workflow to your document:
 
 Each input node has an optional `fallback`, so you can build and test the workflow in ComfyUI.
 
+**3D models (0.6.0).** A workflow that ends in ComfyUI's own **Save 3D Model** (or **Save 3D**, or
+**Preview 3D** when nothing saves) sends back the model instead of a picture. TRELLIS.2 and Hunyuan3D
+workflows end that way. Weekend Studio's 3D app places it in the scene. It shows only in 3D, and 3D shows
+nothing else. Only GLB files are sent. Save 3D Model writes your workflow into the file, and that is
+taken out first, as it is from pictures.
+
 ## Starter workflow
 
 **Flux3 Klein Edit** is in ComfyUI's **Templates**, under Extensions › comfyui-weekend-studio. It
@@ -40,6 +46,14 @@ It uses FLUX 3 Image Klein from Black Forest Labs (about 11 GB). ComfyUI offers 
 you open the template. They're gated: sign in to Hugging Face and accept the FLUX Kommunity License
 on [the model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) first. That
 license is between you and Black Forest Labs. Read it before using what you make commercially.
+
+**TRELLIS.2 Prompt or Picture to 3D** (0.6.0) is the starter for Weekend Studio's 3D app. It makes a
+textured 3D model. A picture sent from 3D is used as it is. With no picture, FLUX 3 Image Klein first makes
+one from the prompt: one object on a plain background, which TRELLIS.2 needs. The background is removed, then
+TRELLIS.2 builds the shape and paints it, and Save 3D Model sends it back. It shows Prompt, Picture seed,
+Shape seed, Detail, Faces and Texture size. It uses the FLUX 3 Klein files above, plus TRELLIS.2 and its
+helpers from Comfy-Org on Hugging Face (about 9 GB more): ComfyUI offers each one when you open it. It was
+built for a 24 GB graphics card. Start at Detail 1024.
 
 Weekend Studio never sends your ComfyUI a workflow. It sends a workflow id and the values of the
 settings you chose to show, and your ComfyUI checks every value before it runs anything. Settings
