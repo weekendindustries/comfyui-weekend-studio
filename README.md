@@ -50,7 +50,7 @@ that look like a file path, a web address or code can't be shown at all.
 Exactly what this node sends, where, and when. The same list is in the tab, under **Network and
 data**.
 
-**Until you click Connect, nothing leaves this computer.** Importing the node only adds the tab's
+**Until you click Connect or turn on no-account mode, nothing leaves this computer.** Importing the node only adds the tab's
 routes to ComfyUI's own server. It starts no other server and opens no outbound connection.
 
 | When | Where to | What |
@@ -81,12 +81,23 @@ The code says where this ComfyUI is and holds a secret kept in `local.json`; **N
 and every old one stops working. A computer that sends 20 different wrong codes in ten minutes is
 refused for the next ten. If the network address can't be had, it listens on `127.0.0.1` only.
 It answers Chrome's local-network check (`Access-Control-Allow-Private-Network`) for those
-sites only. No picture, prompt or setting leaves the computer in this mode; pictures go straight between the
-browser and ComfyUI. If you're signed in, Weekend Studio records that a ComfyUI run was made for the
+sites only. Chrome and Edge, on this computer or your network, go straight to ComfyUI with the code: nothing
+goes through Weekend Studio and pictures go straight between the browser and ComfyUI.
+
+**iPads and Safari (0.5.0).** They can't reach a computer on the network from a website, so while no-account
+mode is on the node also keeps one outbound connection to `wss://comfy.weekendindustries.app`, with no
+account: its own **guest hub**. It asks `https://comfy.weekendindustries.app/guest/start` once for a key (kept
+in `guest.json`, below), trades it at `/guest/token` for a pass every hour, and sends the same workflow list
+as a connected machine (the table above) plus a SHA-256 hash of the code, never the code itself. A device that
+types the code in Weekend Studio appears in ComfyUI as "<device> wants to use this ComfyUI", and can use it only
+after you click **Allow**; its runs then go through the relay like a connected machine's (the table above).
+**New code** deletes `guest.json`, so the next connection is a new guest hub and every device let in before has
+to ask again. A guest hub has smaller limits than an account (200 runs a day). If you're signed in, Weekend Studio records that a ComfyUI run was made for the
 document you're in, so that document's AI label stays true. Nothing else about the run is sent.
 
 **Stop:** **Disconnect** in the tab (this also removes the computer from your account), or remove
-it in Weekend Studio. Turn no-account mode off in the tab. Uninstalling the node and deleting
+it in Weekend Studio. Turn no-account mode off in the tab (that also closes the guest connection); **New code**
+lets every device go. Uninstalling the node and deleting
 its folder removes everything it keeps.
 
 ## Where it keeps things
@@ -103,7 +114,8 @@ Moving ComfyUI to another folder means connecting again. In Docker, put that fol
 `$XDG_CONFIG_HOME/weekend-studio`) on a volume, or the token is lost with the container.
 
 Inside: `machine.json` (the token), `install.json` (a random id for this install), `settings.json`
-(the two switches), `workflows/` (what you showed). Version 0.2 kept the token and workflows in
+(the two switches), `local.json` (the no-account code's secret), `guest.json` (the guest hub's key, 0.5.0),
+`workflows/` (what you showed). Version 0.2 kept the token and workflows in
 `ComfyUI/user/default/weekend-studio/`; 0.3 moves them out on its first start.
 
 ## Who can use the tab's routes

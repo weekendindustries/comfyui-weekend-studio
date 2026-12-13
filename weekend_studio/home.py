@@ -29,6 +29,9 @@ machine token (they would keep replacing each other on the relay). Folders are 0
                   routes also answer on: a reverse proxy, a LAN name; guard.py)
   local.json      {secret, createdAt}: the no-account code's secret (local_code.py), made when the switch is
                   first turned on; New code makes another, and every old code stops working
+  guest.json      {machineToken, machineId, name, guest}: the key to this ComfyUI's GUEST HUB on the relay
+                  (0.5.0: "Use without an account" from an iPad or Safari, after Allow here). New code
+                  deletes it, so the next one is a new hub and every device let in before has to ask again
   workflows/      the published workflows (store.py)
 
 Pure standard library: the tests run it in plain `python -m unittest`.
@@ -145,6 +148,10 @@ class Home:
     @property
     def local_file(self) -> str:
         return os.path.join(self.root, "local.json")
+
+    @property
+    def guest_file(self) -> str:
+        return os.path.join(self.root, "guest.json")
 
     def local_secret(self, create: bool = True) -> int | None:
         data = read_json(self.local_file)

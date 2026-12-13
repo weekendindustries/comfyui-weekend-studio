@@ -6,6 +6,10 @@
 //             the two switches (same-computer mode, automatic updates); Network and data.
 //   Picker    right-click a node → Weekend Studio → tick a setting to show it in Weekend Studio.
 //
+//   Ask       (0.5.0) "<device> wants to use this ComfyUI": Allow / Don't allow, in a card on ComfyUI's page —
+//             a device that typed the no-account code through Weekend Studio (an iPad, Safari). Shown from
+//             ComfyUI's own event, so the Weekend Studio tab needn't be open.
+//
 // The choices live in the workflow itself (workflow.extra.weekendStudio = { id, name, marks, install }),
 // so they travel with the .json; publishing sends the API-format graph + marks to this ComfyUI's own
 // /weekend-studio routes (routes.py). Nothing here talks to Weekend Studio directly.
@@ -292,6 +296,46 @@ const CSS = `
 .wks details li { margin: 0 0 6px; }
 `;
 
+// ── Join questions (0.5.0) ───────────────────────────────────────────────────────────────────
+// A device typed this ComfyUI's no-account code in Weekend Studio and it reached here through the relay:
+// nobody gets in without Allow. One card per question, bottom right of ComfyUI's page, gone when answered
+// or after 3 minutes (the node drops it then). Answering is a guarded route, so only this computer can.
+const JOIN_CSS = `
+.wks-joins { position: fixed; right: 16px; bottom: 16px; z-index: 2000; display: flex; flex-direction: column; gap: 8px; max-width: 340px; }
+.wks-join { font-size: 13px; line-height: 1.4; color: var(--fg-color, #ddd); background: var(--comfy-menu-bg, #222);
+  border: 1px solid var(--border-color, #555); border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+.wks-join p { margin: 0 0 8px; }
+.wks-join .wks-dim { opacity: .65; font-size: 12px; }
+.wks-join .wks-row { display: flex; gap: 8px; }
+.wks-join button { font: inherit; font-size: 12px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border-color, #555); background: var(--comfy-input-bg, #222); color: inherit; }
+.wks-join button.wks-primary { background: var(--fg-color, #eee); color: var(--bg-color, #111); border-color: transparent; }
+`;
+let joinsShown = [];
+
+async function answerJoin(requestId, allow) {
+  showJoins(joinsShown.filter((j) => j.requestId !== requestId));
+  try {
+    await call("/weekend-studio/join", { method: "POST", body: JSON.stringify({ requestId, allow }) });
+    if (allow) notify("Allowed. It can use your shown workflows now. New code in the Weekend Studio tab lets every device go.");
+  } catch (e) { notify(e.message); }
+  panel?.refresh();
+}
+
+function showJoins(joins) {
+  joinsShown = Array.isArray(joins) ? joins.filter((j) => j && typeof j.requestId === "string") : [];
+  let box = document.getElementById("wks-joins");
+  if (!joinsShown.length) { box?.remove(); return; }
+  if (!document.getElementById("wks-join-css")) document.head.append(el("style", { id: "wks-join-css" }, JOIN_CSS));
+  if (!box) { box = el("div", { id: "wks-joins", class: "wks-joins", role: "region", "aria-label": "Weekend Studio" }); document.body.append(box); }
+  box.replaceChildren(...joinsShown.map((j) => el("div", { class: "wks-join", role: "alertdialog", "data-wks-join": j.requestId },
+    el("p", {}, el("b", {}, j.name || "A browser"), " wants to use this ComfyUI from Weekend Studio."),
+    el("p", { class: "wks-dim" }, "It typed this ComfyUI's code. Allow only if it's yours, or someone you'd hand the code to. It can run the workflows you show in Weekend Studio."),
+    el("div", { class: "wks-row" },
+      el("button", { class: "wks-primary", onClick: () => answerJoin(j.requestId, true) }, "Allow"),
+      el("button", { onClick: () => answerJoin(j.requestId, false) }, "Don't allow")))));
+}
+
 /** "weekendstudio.app/#comfy": the connect link's site with the short address the site opens the code field at. */
 function entryAddress(approveUrl) {
   try { return `${new URL(approveUrl).host}/#comfy`; } catch { return "weekendstudio.app/#comfy"; }
@@ -319,6 +363,7 @@ function mountPanel(root) {
       const r = await refreshConfig();
       status = r.status;
       published = r.list;
+      showJoins(status?.guest?.joins);
     } catch (e) {
       status = { state: "error", detail: e.message, forbidden: e.status === 403 };
     }
@@ -400,19 +445,25 @@ function mountPanel(root) {
       // the code, which says where we are and proves the person read it here (local_code.py).
       const local = status?.local || {};
       out.push(el("label", { class: "wks-switch" }, check, el("span", {},
-        "Use without an account, from this computer or your network",
+        "Use without an account, from this computer, your network or an iPad",
         el("br"),
         el("span", { class: "wks-dim" }, on
           ? (!local.port ? "On, but it couldn't start: ports 8189–8193 are in use."
-            : local.network && local.address ? "On. In Weekend Studio's ComfyUI panel, enter this code (Chrome or Edge, on this computer or another one on your network):"
+            : local.network && local.address ? "On. In Weekend Studio's ComfyUI panel, enter this code, on this computer, another one on your network, or an iPad:"
             : "On, for this computer only: Weekend Studio's ComfyUI panel finds it by itself (Chrome or Edge).")
-          : "Off. When on, Weekend Studio's website in Chrome or Edge, on this computer or another one on your network, can run your shown workflows here. Nothing goes through Weekend Studio."))));
+          : "Off. When on, Weekend Studio on this computer or another one on your network can run your shown workflows here. An iPad or Safari can too, through Weekend Studio, after you allow it here."))));
       if (on && local.port && local.code && local.network && local.address) {
         out.push(el("div", { class: "wks-code", "data-wks-local-code": "" }, local.code),
           el("div", { class: "wks-row" },
             el("button", { onClick: () => { navigator.clipboard?.writeText(local.code).then(() => flash("Copied.")).catch(() => {}); } }, "Copy"),
             el("button", { onClick: () => setSwitch("newCode", true), title: "The old code stops working" }, "New code")),
-          el("p", { class: "wks-dim" }, "If your computer asks whether ComfyUI may accept connections, allow it on private networks. In the browser, choose Allow when it asks to reach devices on your network."));
+          el("p", { class: "wks-dim" }, "If your computer asks whether ComfyUI may accept connections, allow it on private networks. In the browser, choose Allow when it asks to reach devices on your network."),
+          // The guest connection (0.5.0): how an iPad or Safari gets here. Chrome and Edge come straight here.
+          el("p", { class: "wks-dim", "data-wks-guest": status?.guest?.state || "" },
+            status?.guest?.state === "connected"
+              ? "On an iPad or in Safari the code goes through Weekend Studio, and you'll be asked here before it can use this ComfyUI. New code lets every device go."
+              : status?.guest?.state === "unavailable" ? "This copy of the node doesn't know where Weekend Studio is, so the code works on your network only."
+              : "Connecting to Weekend Studio, for iPads and Safari…"));
       }
     }
     return out;
@@ -573,7 +624,8 @@ function mountPanel(root) {
     return [el("details", {},
       el("summary", {}, "Network and data"),
       el("ul", {},
-        el("li", {}, el("b", {}, "Until you click Connect, nothing leaves this computer. "), "Same-computer mode, when you turn it on, answers on 127.0.0.1 only: no picture, prompt or setting leaves. If you're signed in, Weekend Studio records that a run was made for the document you're in, so its AI label stays true."),
+        el("li", {}, el("b", {}, "Until you click Connect or turn on Use without an account, nothing leaves this computer. "), "If you're signed in, Weekend Studio records that a run was made for the document you're in, so its AI label stays true."),
+        el("li", {}, el("b", {}, "Use without an account: "), "Chrome and Edge on this computer or your network come straight here, with the code; nothing goes through Weekend Studio. While it's on there's also one connection out to comfy.weekendindustries.app, with no account, for iPads and Safari: it carries the same workflow list as Connect (below) and a scrambled form of the code, so a device that types the code can find this ComfyUI. That device can use it only after you click Allow here, and its runs pass through Weekend Studio like Connect's. New code lets every device go."),
         el("li", {}, el("b", {}, "Connect: "), "the name you give this ComfyUI goes to Weekend Studio (weekendstudio.app's servers) with a one-time code. You approve it in your browser."),
         el("li", {}, el("b", {}, "While connected: "), "one connection out to comfy.weekendindustries.app. For each workflow you show: its name, the settings you picked with their labels and current values (prompt text included), dropdown lists (for a model setting, the file names of your installed models), node titles, and the names of missing nodes. Never the workflow itself, other workflows, your files or this computer's name."),
         el("li", {}, el("b", {}, "During a run: "), "progress, errors (folder paths under your home folder shown as ~), and the result pictures, with the workflow and other metadata removed. Pictures pass through Weekend Studio's storage and are deleted once your browser has them (at most a day)."),
@@ -621,7 +673,10 @@ app.registerExtension({
     // workflow just records it, so opening one never republishes it. A workflow set up elsewhere, or
     // removed from the list, is never sent by itself (security review B2).
     // Compared by runSignature(): re-rolled seeds and dynamic prompts don't count as changes.
-    refreshConfig().catch(() => { /* the tab says why when it's opened; until then nothing is sent */ });
+    refreshConfig().then((r) => showJoins(r.status?.guest?.joins))
+      .catch(() => { /* the tab says why when it's opened; until then nothing is sent */ });
+    // A device asking to use this ComfyUI (0.5.0): the node says so on ComfyUI's own socket.
+    api.addEventListener("weekend-studio.joins", (e) => { showJoins(e.detail?.joins); panel?.refresh(); });
     let waiting = null;
     setInterval(async () => {
       if (!config?.settings?.autoSync) return;

@@ -73,7 +73,9 @@ class Install(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     async def boot(self):
-        server = types.SimpleNamespace(routes=web.RouteTableDef(), loop=asyncio.get_running_loop())
+        self.events = []
+        server = types.SimpleNamespace(routes=web.RouteTableDef(), loop=asyncio.get_running_loop(),
+                                       send_sync=lambda event, data: self.events.append((event, data)))
         self.pack = self.routes.install(server, home_root=self.home_root)
         app = web.Application()
         app.add_routes(server.routes)
@@ -110,7 +112,7 @@ class Install(unittest.IsolatedAsyncioTestCase):
                              ("POST", "/weekend-studio/disconnect"), ("GET", "/weekend-studio/workflows"),
                              ("POST", "/weekend-studio/workflows"), ("DELETE", "/weekend-studio/workflows/x"),
                              ("POST", "/weekend-studio/test-run"), ("POST", "/weekend-studio/settings"),
-                             ("POST", "/weekend-studio/workflows/x/show-in")):
+                             ("POST", "/weekend-studio/workflows/x/show-in"), ("POST", "/weekend-studio/join")):
             r = await client.request(method, path, headers=host, data="{}")
             self.assertEqual(r.status, 403, f"{method} {path} without the header")
             r = await client.request(method, path, headers={**TAB, "Host": f"rebind.evil.example:{client.port}"}, data="{}")
@@ -141,6 +143,49 @@ class Install(unittest.IsolatedAsyncioTestCase):
         r = await client.post("/weekend-studio/settings", headers=tab, data=json.dumps({"sameComputer": False}))
         self.assertEqual((await r.json())["local"], {"enabled": False, "port": None, "network": False, "address": None, "code": None})
         self.assertFalse(self.local_listening(), "off means the port is closed")
+
+    async def test_the_guest_connection_follows_the_switch(self):
+        """0.5.0: "Use without an account" also keeps a guest connection to the relay (an iPad, Safari); New
+        code makes a new guest hub; Allow / Don't allow answers a device that typed the code."""
+        client = await self.boot()
+        tab = {**TAB, "Host": f"127.0.0.1:{client.port}", "Content-Type": "application/json"}
+        body = await (await client.get("/weekend-studio/status", headers=tab)).json()
+        self.assertEqual(body["guest"], {"state": "off", "joins": []})
+        self.assertEqual(self.started, [], "off: nothing reaches the relay")
+
+        r = await client.post("/weekend-studio/settings", headers=tab, data=json.dumps({"sameComputer": True}))
+        self.assertEqual(r.status, 200)
+        guests = [b for b in self.started if b.start]
+        self.assertEqual(len(guests), 1, "on: the guest connection starts")
+        first = guests[0]
+
+        # A device asks; ComfyUI's page is told (the question shows even with the tab closed) and the tab answers.
+        first.joins["r1"] = {"name": "iPad", "expiresAt": first.clock() + 180}
+        body = await (await client.get("/weekend-studio/status", headers=tab)).json()
+        self.assertEqual([j["name"] for j in body["guest"]["joins"]], ["iPad"])
+        r = await client.post("/weekend-studio/join", headers=tab, data=json.dumps({"requestId": "r1", "allow": True}))
+        self.assertEqual(r.status, 200)
+        self.assertEqual(self.events[-1], ("weekend-studio.joins", {"joins": []}))
+        r = await client.post("/weekend-studio/join", headers=tab, data=json.dumps({"requestId": "r1", "allow": True}))
+        self.assertEqual(r.status, 410, "answered once")
+        r = await client.post("/weekend-studio/join", headers=tab, data=json.dumps({"requestId": "r1"}))
+        self.assertEqual(r.status, 400)
+
+        # New code: the guest key goes, and a new connection asks for a new guest hub.
+        from weekend_studio.credentials import Credentials
+        from weekend_studio.home import Home
+        Credentials(Home(self.home_root).guest_file).save({"machineToken": "k", "machineId": "m"})
+        r = await client.post("/weekend-studio/settings", headers=tab, data=json.dumps({"newCode": True}))
+        self.assertEqual(r.status, 200)
+        self.assertIsNone(Credentials(Home(self.home_root).guest_file).load(), "every device let in before has to ask again")
+        guests = [b for b in self.started if b.start]
+        self.assertEqual(len(guests), 2)
+        self.assertTrue(first._stopped)
+
+        r = await client.post("/weekend-studio/settings", headers=tab, data=json.dumps({"sameComputer": False}))
+        self.assertTrue(guests[1]._stopped, "off: the guest connection stops")
+        body = await r.json()
+        self.assertEqual(body["guest"]["state"], "off")
 
     async def test_switched_on_before_starts_with_comfyui(self):
         from weekend_studio.home import Home

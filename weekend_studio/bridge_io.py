@@ -1,5 +1,6 @@
 """The network half of bridge.py, on aiohttp (which ComfyUI ships with): the edge functions
-(comfy-pair, comfy-token), the relay socket, and a job's files on /blob."""
+(comfy-pair, comfy-token), the relay socket, a job's files on /blob, and the relay's /guest/ routes
+(GuestApi, 0.5.0: no account)."""
 from __future__ import annotations
 
 import json
@@ -31,6 +32,8 @@ def service_config() -> dict:
         "appUrl": cfg.get("appUrl", ""),
         # Sites allowed to use same-computer mode (local_server.py); defaults to Weekend Studio's own.
         "localOrigins": cfg.get("localOrigins"),
+        # The relay, for "Use without an account" from a device that can't reach this computer (0.5.0).
+        "hubUrl": cfg.get("hubUrl", "wss://comfy.weekendindustries.app"),
     }
 
 
@@ -79,6 +82,37 @@ class Api:
 
     def forget(self, machine_token: str):
         return self._post("comfy-pair", {"action": "forget", "machineToken": machine_token})
+
+
+class GuestApi:
+    """The relay's /guest/ routes (workers/comfy-bridge/src/guest.js): the guest bridge's api. Speaks
+    bridge.py's `machine_token` so the same Bridge runs on it; a 401 there means "forget this key"."""
+
+    def __init__(self, config: dict, session: _Session | None = None):
+        hub = (config.get("hubUrl") or "").rstrip("/")
+        self.base = "https" + hub[3:] if hub.startswith("wss") else "http" + hub[2:] if hub.startswith("ws") else hub
+        self.session = session or _Session()
+
+    async def _post(self, path: str, body: dict) -> dict:
+        s = await self.session.get()
+        async with s.post(f"{self.base}/guest/{path}", json=body) as r:
+            try:
+                data = await r.json(content_type=None)
+            except ValueError:
+                data = {}
+            if r.status != 200:
+                raise ApiError(r.status, str((data or {}).get("error") or r.reason or "error"))
+            return data
+
+    def machine_token(self, key: str):
+        return self._post("token", {"key": key})
+
+    async def start(self, name: str) -> dict:
+        """A guest hub of this ComfyUI's own → what guest.json keeps (credentials.py's shape)."""
+        r = await self._post("start", {"name": name})
+        if not isinstance(r.get("machineKey"), str) or not isinstance(r.get("machineId"), str):
+            raise ApiError(502, "bad answer")
+        return {"machineToken": r["machineKey"], "machineId": r["machineId"], "name": r.get("name") or name, "guest": True}
 
 
 class _Conn:

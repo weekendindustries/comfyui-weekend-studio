@@ -19,6 +19,8 @@ const out = {
   publicAnonKey: key,
   _publicAnonKey: "Supabase's public project key, the same one the Weekend Studio website ships. Not a secret: every call is authorized by a one-time pairing secret or this machine's own token.",
   appUrl: staging ? 'https://studio.weekendindustries.dev' : 'https://weekendstudio.app',
+  // The relay (one for staging and production): "Use without an account" from an iPad or Safari (0.5.0).
+  hubUrl: 'wss://comfy.weekendindustries.app',
 };
 writeFileSync(fileURLToPath(new URL('../weekend_studio/service.json', import.meta.url)), JSON.stringify(out, null, 2) + '\n');
 console.log('wrote weekend_studio/service.json →', out.functionsUrl);

@@ -8,7 +8,10 @@ alone let DNS rebinding, --enable-cors-header and --listen callers through (secu
   GET    /weekend-studio/status                 connection state (+ the pairing code while pairing),
                                                 the switches, this install's id
   POST   /weekend-studio/settings               {sameComputer?, autoSync?, newCode?} → the switches
-                                                (newCode: a new no-account code; the old one stops working)
+                                                (newCode: a new no-account code; the old one stops working,
+                                                and so does every device let in through the relay)
+  POST   /weekend-studio/join                   {requestId, allow} → Allow / Don't allow a device that typed
+                                                the no-account code (0.5.0, the guest hub)
   POST   /weekend-studio/connect                {name?} → {code, approveUrl, expiresIn}; open approveUrl
   POST   /weekend-studio/disconnect             forget this machine, here and on the account
   GET    /weekend-studio/workflows              published workflows + their descriptions
@@ -20,7 +23,9 @@ alone let DNS rebinding, --enable-cors-header and --listen callers through (secu
 
 Nothing reaches the network until the user asks (security review B6): importing the pack only
 registers these routes. The relay connection starts at Connect (and again at each start once
-connected, until Disconnect); the same-computer server starts when its switch is turned on.
+connected, until Disconnect); the same-computer server starts when its switch is turned on, and with
+it (0.5.0) the guest connection: a second, account-free one to the relay, so an iPad or Safari, which
+can't reach this computer on the network, can use the same code — only after Allow in this tab.
 """
 from __future__ import annotations
 
@@ -35,7 +40,7 @@ import uuid
 from aiohttp import web
 
 from .bridge import ApiError, Bridge
-from .bridge_io import Api, Transport, service_config
+from .bridge_io import Api, GuestApi, Transport, service_config
 from .comfy_client import ComfyClient
 from .credentials import Credentials
 from .guard import allowed_names, check, comfy_listen
@@ -47,7 +52,7 @@ from .privacy import default_machine_name
 from .runner import RunError, Runner
 from .store import StoreError, WorkflowStore
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 log = logging.getLogger("weekend_studio")
 
@@ -122,13 +127,66 @@ def install(server, home_root: str | None = None):
     if creds.load():
         start_bridge()
 
+    # GUEST (0.5.0, owner 2026-12-12): while "Use without an account" is on, this ComfyUI also keeps an
+    # account-free connection to the relay (its own guest hub), so a device that can't reach it on the
+    # network types the same code there. A device gets in only after Allow here (bridge.py, joins).
+    guest_creds = Credentials(home.guest_file)
+    guest_api = GuestApi(config)
+    can_guest = bool(config.get("hubUrl"))
+    guest = {"bridge": None, "future": None}
+
+    def current_code():
+        settings = home.settings()
+        return local_status(settings)["code"] if settings["sameComputer"] else None
+
+    def tell_joins(joins):
+        # ComfyUI's own event to every open ComfyUI page: the question shows even with the tab closed.
+        # Answering goes through the guarded /weekend-studio/join, so only this computer can say Allow.
+        try:
+            server.send_sync("weekend-studio.joins", {"joins": joins})
+        except Exception:
+            log.exception("Weekend Studio: couldn't show a join question")
+
+    def start_guest():
+        if guest["bridge"] is not None or not can_guest:
+            return
+        b = Bridge(store=store, runner=runner, comfy=client, api=guest_api, transport=Transport(),
+                   credentials=guest_creds, version=VERSION, machine_name=default_machine_name(),
+                   start=lambda: guest_api.start(default_machine_name()),
+                   code_hash=lambda: local_code.code_hash(current_code()), on_join=tell_joins)
+        guest["bridge"] = b
+        guest["future"] = background(b.run_forever(), server.loop, "the no-account connection to Weekend Studio")
+
+    async def stop_guest():
+        b, guest["bridge"] = guest["bridge"], None
+        if b is None:
+            return
+        b.stop()
+        if b.conn:
+            try:
+                await b.conn.close(1000)
+            except Exception:
+                pass
+        if b.joins:
+            b.joins.clear()
+            tell_joins([])
+
+    async def workflows_changed():
+        await bridge.workflows_changed()
+        if guest["bridge"]:
+            await guest["bridge"].workflows_changed()
+
     # Same-computer mode (local_server.py): off until the switch in the tab is turned on.
     local = LocalServer(store=store, runner=runner, comfy=client, version=VERSION,
                         machine_name=lambda: (creds.load() or {}).get("name") or default_machine_name(), config=config,
                         machine_id=lambda: (creds.load() or {}).get("machineId"),
                         secret=lambda: home.local_secret(create=False))
+    async def start_local():
+        await local.start(home.local_port())
+        start_guest()   # after the server: the code it says hello with names the port
+
     if home.settings()["sameComputer"]:
-        background(local.start(home.local_port()), server.loop, "the same-computer server")
+        background(start_local(), server.loop, "the same-computer server")
 
     def fail(status, code, message, details=None):
         return web.json_response({"error": code, "message": message, "details": details}, status=status)
@@ -147,10 +205,20 @@ def install(server, home_root: str | None = None):
             out["code"] = local_code.encode(address or "127.0.0.1", local.port, home.local_secret())
         return out
 
+    def guest_status():
+        b = guest["bridge"]
+        if b is None:
+            return {"state": "off" if can_guest else "unavailable", "joins": []}
+        st = b.status()
+        return {"state": st["state"], "detail": st["detail"], "joins": st.get("joins", [])}
+
     def status_body():
         settings = home.settings()
+        b = guest["bridge"]
+        if b is not None and b.state == "connected":
+            background(b.code_changed(), server.loop, "a new no-account code")   # said again only if it changed
         return {"version": VERSION, "workflows": len(store.list()), **bridge.status(),
-                "local": local_status(settings),
+                "local": local_status(settings), "guest": guest_status(),
                 "settings": settings, "installId": home.install_id(), "defaultName": default_machine_name(),
                 "canConnect": can_relay}
 
@@ -170,6 +238,9 @@ def install(server, home_root: str | None = None):
             return fail(400, "bad-json", "not an object")
         if body.get("newCode") is True:
             home.new_local_secret()
+            # A new guest hub too: every device let in through the relay has to ask again.
+            await stop_guest()
+            guest_creds.clear()
         now = home.update_settings({k: body[k] for k in ("sameComputer", "autoSync") if isinstance(body.get(k), bool)})
         if now["sameComputer"] and local.port is None:
             if await local.start(home.local_port()) is None:
@@ -178,6 +249,24 @@ def install(server, home_root: str | None = None):
                 return fail(409, "no-port", f"Ports {first}–{first + PORT_TRIES - 1} are all in use, so same-computer mode can't start.")
         elif not now["sameComputer"] and local.port is not None:
             await local.stop()
+        if now["sameComputer"]:
+            start_guest()
+        else:
+            await stop_guest()
+        return web.json_response(status_body())
+
+    @routes.post("/weekend-studio/join")
+    @guard
+    async def join(request):
+        try:
+            body = await request.json()
+        except ValueError:
+            return fail(400, "bad-json", "not JSON")
+        if not isinstance(body, dict) or not isinstance(body.get("requestId"), str) or not isinstance(body.get("allow"), bool):
+            return fail(400, "invalid", "{requestId, allow} expected")
+        b = guest["bridge"]
+        if b is None or not await b.answer_join(body["requestId"], body["allow"]):
+            return fail(410, "gone", "That request has expired. Ask them to enter the code again.")
         return web.json_response(status_body())
 
     @routes.post("/weekend-studio/connect")
@@ -231,7 +320,7 @@ def install(server, home_root: str | None = None):
             rec = store.publish(body.get("name"), body.get("prompt"), body.get("marks"), body.get("id"))
         except StoreError as e:
             return fail(404 if e.code == "not-found" else 400, e.code, str(e))
-        await bridge.workflows_changed()
+        await workflows_changed()
         out = await described(rec)
         refused = mark_refusals(rec["graph"], await client.object_info(), rec.get("marks"))
         return web.json_response({**out, "problems": output_problems(rec["graph"]) + refused + description_problems(out["description"])})
@@ -250,7 +339,7 @@ def install(server, home_root: str | None = None):
             rec = store.set_hidden_in(request.match_info["id"], body.get("hiddenIn"))
         except StoreError as e:
             return fail(404 if e.code == "not-found" else 400, e.code, str(e))
-        await bridge.workflows_changed()
+        await workflows_changed()
         return web.json_response(await described(rec))
 
     @routes.delete("/weekend-studio/workflows/{id}")
@@ -260,7 +349,7 @@ def install(server, home_root: str | None = None):
             store.remove(request.match_info["id"])
         except StoreError as e:
             return fail(404 if e.code == "not-found" else 400, e.code, str(e))
-        await bridge.workflows_changed()
+        await workflows_changed()
         return web.json_response({"ok": True})
 
     @routes.post("/weekend-studio/test-run")
@@ -302,4 +391,5 @@ def install(server, home_root: str | None = None):
             return fail(409 if e.code in ("stale", "busy") else 400, e.code, str(e), e.details)
         return web.json_response({"outputs": outputs, "events": events})
 
-    return types.SimpleNamespace(home=home, store=store, bridge=bridge, local=local, start_bridge=start_bridge)
+    return types.SimpleNamespace(home=home, store=store, bridge=bridge, local=local, start_bridge=start_bridge,
+                                 guest=guest, start_guest=start_guest, stop_guest=stop_guest)

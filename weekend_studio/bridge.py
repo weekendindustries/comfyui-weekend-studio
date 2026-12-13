@@ -8,6 +8,12 @@
 Everything that touches the network is injected (api, transport), so this file is the logic only
 and tests run it against fakes; bridge_io.py is the aiohttp side.
 
+GUEST (0.5.0, owner 2026-12-12: an iPad joins a ComfyUI used without an account): a second Bridge, with
+`start` (the relay's /guest/start: a key for a guest hub, no account) and `code_hash` (the no-account code
+the tab shows, hashed, said with every hello so a browser that types it finds this hub). A browser that
+types the code is a JOIN: the relay asks here (join-request), the tab shows Allow / Don't allow, and the
+answer goes back (answer_join). Nothing is let in without that click.
+
 Relay protocol: workers/comfy-bridge/README.md.
 """
 from __future__ import annotations
@@ -38,6 +44,8 @@ STABLE_AFTER = 60.0
 # the hello is trimmed to fit with room to spare rather than refused again on every reconnect.
 HELLO_LIMIT = 7 * 1024 * 1024
 MAX_WORKFLOWS = 200              # hub.js LIMITS.workflows
+JOIN_WAIT = 180.0                # a join question is gone after this (the relay's guest.js JOIN_TTL)
+MAX_JOINS = 3                    # hub.js GUEST_LIMITS.pendingJoins
 
 CLOSE_REMOVED = 4403
 CLOSE_REAUTH = 4401
@@ -56,7 +64,8 @@ class ApiError(Exception):
 
 class Bridge:
     def __init__(self, *, store, runner, comfy, api, transport, credentials, version: str,
-                 machine_name: str = "ComfyUI", sleep=asyncio.sleep, clock=time.monotonic, time_scale: float = 1.0):
+                 machine_name: str = "ComfyUI", sleep=asyncio.sleep, clock=time.monotonic, time_scale: float = 1.0,
+                 start=None, code_hash=None, on_join=None):
         self.store = store
         self.runner = runner
         self.comfy = comfy
@@ -77,6 +86,13 @@ class Bridge:
         self._stopped = False
         self._jobs = {}
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
+        # Guest only (see the top): start → a new guest key when there's none; code_hash → the code to say
+        # hello with; on_join → told when a join question arrives or goes (ComfyUI's own event, for the tab).
+        self.start = start
+        self.code_hash = code_hash
+        self.on_join = on_join
+        self.joins = {}             # requestId → {name, expiresAt}
+        self._said_code = None      # the code hash the last hello carried
 
     # ── What the ComfyUI tab shows ─────────────────────────────────────────────────────────────
     def status(self) -> dict:
@@ -90,7 +106,38 @@ class Bridge:
         if self.pairing:
             out["pairing"] = {"code": self.pairing["code"], "approveUrl": self.pairing["approveUrl"],
                               "expiresIn": max(0, int(self.pairing["expiresAt"] - self.clock()))}
+        joins = self.pending_joins()
+        if joins:
+            out["joins"] = joins
         return out
+
+    # ── Joins (guest) ──────────────────────────────────────────────────────────────────────────
+    def pending_joins(self) -> list:
+        now = self.clock()
+        for rid in [r for r, j in self.joins.items() if j["expiresAt"] <= now]:
+            self.joins.pop(rid, None)
+        return [{"requestId": r, "name": j["name"], "expiresIn": int(j["expiresAt"] - now)} for r, j in self.joins.items()]
+
+    async def answer_join(self, request_id: str, allow: bool) -> bool:
+        """The tab's Allow / Don't allow. False when that question is gone (answered elsewhere, or expired)."""
+        if request_id not in {j["requestId"] for j in self.pending_joins()}:
+            return False
+        self.joins.pop(request_id, None)
+        await self._send({"t": "join-answer", "requestId": request_id, "allow": bool(allow)})
+        self._joins_changed()
+        return True
+
+    def _joins_changed(self):
+        if self.on_join:
+            try:
+                self.on_join(self.pending_joins())
+            except Exception:
+                log.exception("Weekend Studio: couldn't tell ComfyUI about a join")
+
+    async def code_changed(self):
+        """The no-account code changed (a new address on the network): say hello again so it finds this hub."""
+        if self.code_hash and self.state == "connected" and self.code_hash() != self._said_code:
+            await self.send_hello()
 
     # ── Pairing ────────────────────────────────────────────────────────────────────────────────
     async def pair(self, name: str | None = None) -> dict:
@@ -177,6 +224,17 @@ class Bridge:
     async def _round(self, attempt: int) -> int:
         """One connect → session → close. Returns the backoff attempt count for the next round."""
         creds = self.credentials.load()
+        if not creds and self.start:
+            # Guest: a guest hub of its own, asked for the first time it's needed (and after New code).
+            self.state = "connecting"
+            try:
+                creds = await self.start()
+                self.credentials.save(creds)
+            except Exception:
+                attempt += 1
+                self.detail = "Can't reach Weekend Studio. Retrying…"
+                await self._nap(self._backoff(attempt))
+                return attempt
         if not creds:
             if not self.pairing:
                 self.state = "disconnected"
@@ -189,6 +247,11 @@ class Bridge:
         except ApiError as e:
             if e.status == 401:   # removed from the account: forget, offer Connect again
                 self.credentials.clear()
+                if self.start:   # a guest key the relay no longer knows: a new one next round
+                    self.state, self.detail = "connecting", None
+                    attempt += 1
+                    await self._nap(self._backoff(attempt))
+                    return attempt
                 self.state, self.detail = "disconnected", "This machine was removed from your account. Click Connect to add it again."
                 return attempt
             if e.status == 403:
@@ -300,6 +363,9 @@ class Bridge:
         finally:
             if pinger:
                 pinger.cancel()
+            if self.joins:   # a question can't be answered without the socket
+                self.joins.clear()
+                self._joins_changed()
             # The relay has already failed these jobs; stop them in ComfyUI too, to free the GPU.
             for job_id, task in list(self._jobs.items()):
                 await self.runner.cancel(job_id)
@@ -323,8 +389,14 @@ class Bridge:
 
     async def send_hello(self):
         workflows = self._fit(await self._descriptions())
-        await self._send({"t": "hello", "version": self.version, "workflows": workflows,
-                          "status": {"busy": bool(self._jobs), "queue": len(self._jobs)}})
+        hello = {"t": "hello", "version": self.version, "workflows": workflows,
+                 "status": {"busy": bool(self._jobs), "queue": len(self._jobs)}}
+        if self.code_hash:
+            code = self.code_hash()
+            if code:
+                hello["codeHash"] = code
+            self._said_code = code
+        await self._send(hello)
 
     async def workflows_changed(self):
         """Publish/unpublish in ComfyUI → the app's list updates live."""
@@ -369,6 +441,16 @@ class Bridge:
         elif t == "cancel":
             if isinstance(msg.get("jobId"), str):
                 await self.runner.cancel(msg["jobId"])
+        elif t == "join-request" and self.start:
+            rid, name = msg.get("requestId"), msg.get("name")
+            if isinstance(rid, str) and len(rid) <= 64 and len(self.pending_joins()) < MAX_JOINS:
+                who = name.strip()[:40] if isinstance(name, str) else ""
+                self.joins[rid] = {"name": "".join(c for c in who if c.isprintable()) or "A browser",
+                                   "expiresAt": self.clock() + JOIN_WAIT}
+                self._joins_changed()
+        elif t == "join-closed":
+            if self.joins.pop(msg.get("requestId"), None) is not None:
+                self._joins_changed()
         elif t == "reauth":
             creds = self.credentials.load()
             if not creds:

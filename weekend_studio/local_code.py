@@ -113,6 +113,16 @@ def matches(code, secret: int) -> bool:
     return secrets.compare_digest(str(d["secret"]), str(secret % secret_room(d["kind"])))
 
 
+def code_hash(code: str | None) -> str | None:
+    """How the relay looks a code up (workers/comfy-bridge/src/guest.js codeHash): the guest hub says hello
+    with this, so a browser that types the code there finds it. The code itself never leaves."""
+    import hashlib
+    chars = "".join(c for c in str(code or "").upper() if c in ALPHABET)
+    if len(chars) != LENGTH:
+        return None
+    return hashlib.sha256(f"wknd-guest:{chars}".encode("ascii")).hexdigest()
+
+
 def lan_address() -> str | None:
     """This computer's address on the network, as other computers there reach it; None if it has none.
     A UDP socket "connected" to a private address picks the interface without sending anything."""
