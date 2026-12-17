@@ -55,7 +55,7 @@ Moods, Doc, Sketchbook and Animate. The 3D starters show only in Weekend Studio'
 | MOSS-Image | picture | up to 3 | 13 GB | Apache 2.0 |
 | MiniMax H3 Image | picture | up to 3 | 49 GB | MiniMax-H3-Image Community |
 | TRELLIS.2 Prompt or Picture to 3D | textured 3D model | 1 picture | FLUX 3 Klein + 9 GB | FLUX Kommunity for the picture step |
-| Pixal3D Prompt or Picture to 3D | textured 3D model | 1 picture | FLUX 3 Klein + Pixal3D | MIT, FLUX Kommunity for the picture step |
+| Pixal3D Prompt or Picture to 3D | textured 3D model | 1 picture | FLUX 3 Klein + 10 GB | MIT, FLUX Kommunity for the picture step |
 | Hunyuan3D 2.1 Prompt or Picture to 3D (shape) | 3D shape, no texture | 1 picture | FLUX 3 Klein + 7.4 GB | Tencent Hunyuan Community |
 
 A model's license is between you and the people who made it, not Weekend Studio. Read it before using
@@ -121,7 +121,7 @@ measures the picture's field of view, then Pixal3D builds the shape and paints i
 Picture seed, Shape seed, Detail, Faces and Texture size. On a 24 GB card, Detail 1024 is the safe start,
 and Faces 200,000 with Texture size 2048 keep the file light enough for the browser. Models:
 [Comfy-Org/Pixal3D](https://huggingface.co/Comfy-Org/Pixal3D) and
-[Comfy-Org/MoGe](https://huggingface.co/Comfy-Org/MoGe). Pixal3D, MoGe and BiRefNet are MIT licensed.
+[Comfy-Org/MoGe](https://huggingface.co/Comfy-Org/MoGe) (about 10 GB more). Pixal3D, MoGe and BiRefNet are MIT licensed.
 
 **Hunyuan3D 2.1 Prompt or Picture to 3D (shape)** makes an untextured model: the shape only, since
 Hunyuan3D 2.1's texture painter has no ComfyUI node. It shows Prompt, Picture seed, Shape seed, Steps,
