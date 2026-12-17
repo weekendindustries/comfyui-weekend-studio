@@ -35,25 +35,100 @@ workflows end that way. Weekend Studio's 3D app places it in the scene. It shows
 nothing else. Only GLB files are sent. Save 3D Model writes your workflow into the file, and that is
 taken out first, as it is from pictures.
 
-## Starter workflow
+## Starter workflows
 
-**Flux3 Klein Edit** is in ComfyUI's **Templates**, under Extensions › comfyui-weekend-studio. It
-edits the area with up to three reference pictures. On an empty area it makes a new picture from
-the prompt and the references. It shows Prompt, Output megapixels, Seed and Steps. Open it, then in
-the Weekend Studio tab choose **Use here and show it in Weekend Studio**.
+Nine starters come with the node. They're in ComfyUI's **Templates**, under Extensions ›
+comfyui-weekend-studio. Open one, then in the Weekend Studio tab choose **Use here and show it in
+Weekend Studio**. ComfyUI offers each model file when you open a starter, and each starter has a note
+on its canvas saying the same as below.
 
-It uses FLUX 3 Image Klein from Black Forest Labs (about 11 GB). ComfyUI offers the three files when
-you open the template. They're gated: sign in to Hugging Face and accept the FLUX Kommunity License
-on [the model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) first. That
-license is between you and Black Forest Labs. Read it before using what you make commercially.
+The picture starters all work the same way: **an empty area** gets a new picture from the prompt (and
+the references), and **an area with something in it** is edited by the prompt. They show in Images,
+Moods, Doc, Sketchbook and Animate. The 3D starters show only in Weekend Studio's 3D app.
 
-**TRELLIS.2 Prompt or Picture to 3D** (0.6.0) is the starter for Weekend Studio's 3D app. It makes a
-textured 3D model. A picture sent from 3D is used as it is. With no picture, FLUX 3 Image Klein first makes
-one from the prompt: one object on a plain background, which TRELLIS.2 needs. The background is removed, then
-TRELLIS.2 builds the shape and paints it, and Save 3D Model sends it back. It shows Prompt, Picture seed,
-Shape seed, Detail, Faces and Texture size. It uses the FLUX 3 Klein files above, plus TRELLIS.2 and its
-helpers from Comfy-Org on Hugging Face (about 9 GB more): ComfyUI offers each one when you open it. It was
-built for a 24 GB graphics card. Start at Detail 1024.
+| Starter | Makes | References | Models (about) | License |
+|---|---|---|---|---|
+| Flux3 Klein Edit | picture | up to 3 | 11 GB | FLUX Kommunity (gated) |
+| Z-Image Turbo | picture | none | 12 GB | Apache 2.0 |
+| Qwen Image 2.1 | picture | up to 3 | 17 GB | Qwen Research, non-commercial |
+| Ideogram 4.6 | picture | up to 3 | 19 GB | Ideogram 4.6 Non-Commercial (gated) |
+| MOSS-Image | picture | up to 3 | 13 GB | Apache 2.0 |
+| MiniMax H3 Image | picture | up to 3 | 49 GB | MiniMax-H3-Image Community |
+| TRELLIS.2 Prompt or Picture to 3D | textured 3D model | 1 picture | FLUX 3 Klein + 9 GB | FLUX Kommunity for the picture step |
+| Pixal3D Prompt or Picture to 3D | textured 3D model | 1 picture | FLUX 3 Klein + Pixal3D | MIT, FLUX Kommunity for the picture step |
+| Hunyuan3D 2.1 Prompt or Picture to 3D (shape) | 3D shape, no texture | 1 picture | FLUX 3 Klein + 7.4 GB | Tencent Hunyuan Community |
+
+A model's license is between you and the people who made it, not Weekend Studio. Read it before using
+what you make commercially.
+
+### Pictures
+
+**Flux3 Klein Edit** edits the area with up to three reference pictures. On an empty area it makes a
+new picture from the prompt and the references. It shows Prompt, Output megapixels, Seed and Steps.
+It uses FLUX 3 Image Klein from Black Forest Labs (about 11 GB). The three files are gated: sign in to
+Hugging Face and accept the FLUX Kommunity License on
+[the model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) first.
+
+**Z-Image Turbo** makes a picture in 8 steps. An area with something in it is redrawn from it (image to
+image): **Edit strength** says how much changes, from 1 (redraw everything) down to small values that
+keep the picture. Z-Image Turbo works from text only, so it takes no reference pictures. It shows
+Prompt, Output megapixels, Seed, Steps and Edit strength. Models:
+[Comfy-Org/Z-Image-Turbo](https://huggingface.co/Comfy-Org/Z-Image-Turbo) (about 12 GB). Apache 2.0:
+commercial use allowed.
+
+**Qwen Image 2.1** makes or edits a picture with up to three reference pictures. It shows Prompt,
+Output megapixels, Seed and Steps. Models:
+[Comfy-Org/Qwen-Image-2.1](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) (about 17 GB). Qwen
+Research License: **non-commercial only**. Commercial use needs a separate license from Qwen; see
+[the model page](https://huggingface.co/Qwen/Qwen-Image-2.1).
+
+**Ideogram 4.6** makes or edits a picture with up to three reference pictures. On an edit, the pixels
+it didn't change are put back (Snapback). It shows Prompt, Output megapixels, Seed and Steps.
+Models (about 19 GB in all):
+[ideogram-ai/Ideogram-4.6-dev-Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy),
+[Comfy-Org/Qwen3-VL](https://huggingface.co/Comfy-Org/Qwen3-VL) (8B text encoder) and the FLUX.2 VAE from
+[Comfy-Org/Flux-2-Dev](https://huggingface.co/Comfy-Org/Flux-2-Dev). The Ideogram model is gated: accept
+its license on its page first. It is the Ideogram 4.6 **Non-Commercial** License.
+
+**MOSS-Image** makes a picture with MOSS-Image. With an area or references, the MOSS-Image Edit LoRA
+edits from them (up to three references). It shows Prompt, Output megapixels, Seed and Steps. Models:
+[Comfy-Org/MOSS-Image](https://huggingface.co/Comfy-Org/MOSS-Image) (about 13 GB). Apache 2.0:
+commercial use allowed.
+
+**MiniMax H3 Image** makes or edits a picture with up to three reference pictures. It shows Prompt,
+Output megapixels (up to 8), Seed and Steps. Models (about 49 GB, the largest starter):
+[Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) and the 32B text encoder
+from [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3). MiniMax-H3-Image Community
+License: **it does not cover the European Union, the United Kingdom, South Korea or the United
+States**. Elsewhere, commercial use needs MiniMax's written permission above 1 million USD a year in
+revenue or for a hosted service, and a product that uses it must say "MiniMax-H3-Image". See
+[the model page](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image).
+
+### 3D models
+
+All three take an optional picture from 3D and use it as it is. With no picture, FLUX 3 Image Klein
+first makes one from the prompt: one object on a plain background, which they need. The background is
+removed with BiRefNet ([Comfy-Org/BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet)), then the 3D
+model is built and Save 3D Model sends it back. They need the FLUX 3 Klein files above (gated, same
+license step).
+
+**TRELLIS.2 Prompt or Picture to 3D** (0.6.0) builds the shape and paints it with TRELLIS.2. It shows
+Prompt, Picture seed, Shape seed, Detail, Faces and Texture size. TRELLIS.2 and its helpers come from
+Comfy-Org on Hugging Face (about 9 GB more). It was built for a 24 GB graphics card. Start at Detail 1024.
+
+**Pixal3D Prompt or Picture to 3D** works like the TRELLIS.2 starter with Pixal3D in its place: MoGe 2
+measures the picture's field of view, then Pixal3D builds the shape and paints it. It shows Prompt,
+Picture seed, Shape seed, Detail, Faces and Texture size. On a 24 GB card, Detail 1024 is the safe start,
+and Faces 200,000 with Texture size 2048 keep the file light enough for the browser. Models:
+[Comfy-Org/Pixal3D](https://huggingface.co/Comfy-Org/Pixal3D) and
+[Comfy-Org/MoGe](https://huggingface.co/Comfy-Org/MoGe). Pixal3D, MoGe and BiRefNet are MIT licensed.
+
+**Hunyuan3D 2.1 Prompt or Picture to 3D (shape)** makes an untextured model: the shape only, since
+Hunyuan3D 2.1's texture painter has no ComfyUI node. It shows Prompt, Picture seed, Shape seed, Steps,
+Detail (start at 256) and Faces. Model: [Comfy-Org/Hunyuan-3D-2.1](https://huggingface.co/Comfy-Org/Hunyuan-3D-2.1)
+(one 7.4 GB checkpoint). Tencent Hunyuan Community License: **it does not cover the European Union, the
+United Kingdom or South Korea**, and services with more than 1 million monthly users need a license from
+Tencent. See [the license](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/LICENSE).
 
 Weekend Studio never sends your ComfyUI a workflow. It sends a workflow id and the values of the
 settings you chose to show, and your ComfyUI checks every value before it runs anything. Settings
